@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- visage jaune qui rit -->
+    <path android:fillColor="#FFD166"
+        android:pathData="M54,20A34,34 0 1 0 54,88A34,34 0 1 0 54,20Z"/>
+    <!-- yeux fermés de rire -->
+    <path android:fillColor="#713B2E"
+        android:pathData="M33,47Q40,40 47,47L44,50Q40,46 36,50Z"/>
+    <path android:fillColor="#713B2E"
+        android:pathData="M61,47Q68,40 75,47L72,50Q68,46 64,50Z"/>
+    <!-- grand sourire ouvert -->
+    <path android:fillColor="#713B2E"
+        android:pathData="M36,60Q54,82 72,60Q69,79 54,80Q39,79 36,60Z"/>
+    <!-- feuille verte Leaf, en haut à droite -->
+    <path android:fillColor="#28734A"
+        android:pathData="M74,34Q74,14 94,12Q94,32 74,34Z"/>
+    <path android:strokeColor="#1B4D30" android:strokeWidth="2"
+        android:pathData="M76,32Q84,22 92,14"/>
+    <!-- barres de légende haut/bas, clin d'oeil mème -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M30,24h48v5h-48z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M34,84h40v5h-40z"/>
+</vector>
