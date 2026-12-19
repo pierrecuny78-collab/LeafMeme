@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:theme="@android:style/Theme.Material.Light.NoActionBar"
+    <application android:name=".LeafMemeApplication" android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:label="LeafMeme" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher" android:allowBackup="true">
         <activity android:name=".MainActivity" android:exported="true"
@@ -29,6 +29,8 @@
                 <data android:mimeType="image/heif"/>
             </intent-filter>
         </activity>
+        <activity android:name=".CrashActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="com.leafvibe.leafmeme.fileprovider"
             android:exported="false" android:grantUriPermissions="true">

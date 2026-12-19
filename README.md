@@ -3,6 +3,18 @@
 Bibliothèque Android d'**images de mèmes** de Pierre, triée comme il veut.
 Pas de vidéo ni de GIF animé : c'est le territoire de LeafGIF.
 
+## Version 0.2.1 — correctif d'ouverture
+
+La 0.2.0 assemblée à la main fermait dès l'ouverture : classes `R` des
+bibliothèques absentes du fichier et versions Compose/AndroidX mélangées
+(50 classes AndroidX/Google référencées introuvables dans l'APK livrée,
+dont 22 classes `R` de bibliothèques). La 0.2.1 est compilée par Gradle
+avec le BOM Compose cohérent du projet, vérifiée 0 classe manquante dans
+l'APK finale, même package, même icône, même signature Debug locale :
+installation par-dessus, sans désinstaller, données et migration des
+idées texte (clé `memes`) conservées. Journal de crash installé dès
+l'Application et écran d'erreur hors Compose (framework Android seul).
+
 ## Fonctions (0.2.0)
 
 - Import d'images (une, plusieurs, ou partage depuis une autre application vers LeafMeme).

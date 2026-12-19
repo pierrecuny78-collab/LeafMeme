@@ -64,23 +64,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.PrintWriter
-import java.io.StringWriter
 import java.security.MessageDigest
 import java.util.UUID
 
-// ---------- Journal de crash lisible ----------
-private fun installCrashJournal(ctx: Context) {
-    val previous = Thread.getDefaultUncaughtExceptionHandler()
-    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-        try {
-            val sw = StringWriter(); error.printStackTrace(PrintWriter(sw))
-            File(ctx.filesDir, "crash.txt").writeText(
-                "LeafMeme — journal de crash\n${java.util.Date()}\n$sw")
-        } catch (_: Exception) {}
-        previous?.uncaughtException(thread, error)
-    }
-}
+// Journal de crash + écran d'erreur : voir CrashGuard.kt (installé dès l'Application).
 
 // ---------- Stockage + migration sans perte depuis la 0.1.0 ----------
 // Ancien format : SharedPreferences "leafmeme", clé "memes" =
@@ -244,7 +231,6 @@ class MainActivity : ComponentActivity() {
     private val incoming = mutableStateOf<Intent?>(null)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        installCrashJournal(this)
         incoming.value = intent
         setContent { LeafMemeApp(incoming.value) { incoming.value = null } }
     }
