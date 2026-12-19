@@ -27,3 +27,19 @@ Pas de vidéo ni de GIF animé : c'est le territoire de LeafGIF.
   les branches `feature/**` et les Pull Requests.
 - Signature Debug de CI non stable : installer par-dessus l'ancienne version,
   ne jamais désinstaller pour tester (données locales).
+
+## Améliorations d'interface et fonctions ajoutées
+
+- Accueil clair : recherche en haut, catégories à toucher en haut, grille dense
+  portrait/paysage, densité réglable (dense/normale/grande), taille de texte réglable.
+- Favoris, récents, historique d'ouverture, bouton aléatoire, statistiques simples.
+- Appui long : sélection multiple (favoris, ranger dans une catégorie, partager
+  plusieurs images, corbeille), annuler après mise à la corbeille, restauration.
+- Sous-catégories (dossier parent), étiquettes, note personnelle par mème.
+- Création : modèles de texte, taille, couleur, épaisseur du contour, brouillon enregistré.
+- Plein écran : zoom pincer, double-touche, défilement vertical (glisser ou boutons).
+- Doublons : recherche par empreinte/adresse, copies en trop à la corbeille.
+- Sauvegarde automatique locale de l'organisation à chaque changement ;
+  export/import complet JSON (réglages inclus).
+- Mode calme, écran de chargement au texte éditable, écran d'erreur lisible,
+  journal de crash dans les Réglages.

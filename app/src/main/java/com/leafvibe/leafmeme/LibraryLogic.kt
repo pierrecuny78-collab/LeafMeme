@@ -18,10 +18,15 @@ data class MemeItem(
     val topText: String = "",
     val bottomText: String = "",
     val ideaOnly: Boolean = false,
-    val hash: String = ""
+    val hash: String = "",
+    val note: String = "",
+    val lastViewedAt: Long = 0L,
+    val viewCount: Int = 0,
+    val shareCount: Int = 0
 )
 
-data class MemeCategory(val id: String, val name: String, val colorArgb: Int)
+data class MemeCategory(val id: String, val name: String, val colorArgb: Int,
+    val parentId: String? = null)
 
 enum class SortMode(val label: String) {
     MANUAL("Mon ordre"), DATE_DESC("Plus récents"), DATE_ASC("Plus anciens"),
@@ -35,8 +40,9 @@ fun normalizeSearch(s: String): String =
 fun filterAndSort(
     items: List<MemeItem>,
     query: String,
-    categoryId: String?, // null = toutes, "fav" = favoris, "trash" = corbeille, "ideas" = idées texte
-    sort: SortMode
+    categoryId: String?, // null = toutes, "fav", "trash", "ideas", "recent"
+    sort: SortMode,
+    categoryIds: Set<String>? = null // catégorie + sous-catégories
 ): List<MemeItem> {
     val q = normalizeSearch(query.trim())
     val filtered = items.filter { item ->
@@ -44,15 +50,20 @@ fun filterAndSort(
             "trash" -> item.trashed
             "fav" -> !item.trashed && item.favorite
             "ideas" -> !item.trashed && item.ideaOnly
+            "recent" -> !item.trashed && !item.ideaOnly && item.lastViewedAt > 0L
             null -> !item.trashed && !item.ideaOnly
-            else -> !item.trashed && item.categoryId == categoryId
+            else -> !item.trashed &&
+                (if (categoryIds != null) item.categoryId in categoryIds
+                 else item.categoryId == categoryId)
         }
         inScope && (q.isEmpty() ||
             normalizeSearch(item.name).contains(q) ||
             normalizeSearch(item.tags).contains(q) ||
             normalizeSearch(item.topText).contains(q) ||
-            normalizeSearch(item.bottomText).contains(q))
+            normalizeSearch(item.bottomText).contains(q) ||
+            normalizeSearch(item.note).contains(q))
     }
+    if (categoryId == "recent") return filtered.sortedByDescending { it.lastViewedAt }
     return when (sort) {
         SortMode.MANUAL -> filtered.sortedWith(compareBy({ it.manualOrder }, { -it.addedAt }))
         SortMode.DATE_DESC -> filtered.sortedByDescending { it.addedAt }
@@ -101,3 +112,18 @@ fun isAcceptedImageMime(mime: String?): Boolean {
     val m = (mime ?: "").lowercase()
     return m.startsWith("image/") && m != "image/gif"
 }
+
+/** Groupes de doublons probables : même empreinte, ou même adresse de fichier. */
+fun duplicateGroups(items: List<MemeItem>): List<List<MemeItem>> {
+    val alive = items.filter { !it.trashed && !it.ideaOnly }
+    val byHash = alive.filter { it.hash.isNotBlank() }.groupBy { it.hash }
+        .values.filter { it.size > 1 }
+    val seen = byHash.flatten().map { it.id }.toSet()
+    val byUri = alive.filter { it.id !in seen && it.uri.isNotBlank() }
+        .groupBy { it.uri }.values.filter { it.size > 1 }
+    return byHash + byUri
+}
+
+/** Catégorie + ses sous-catégories directes. */
+fun categoryWithChildren(categories: List<MemeCategory>, id: String): Set<String> =
+    setOf(id) + categories.filter { it.parentId == id }.map { it.id }

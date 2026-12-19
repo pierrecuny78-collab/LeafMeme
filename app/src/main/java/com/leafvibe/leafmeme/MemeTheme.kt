@@ -55,7 +55,12 @@ object MemePalettes {
 data class ThemeSettings(
     val paletteId: String = "soleil",
     val mode: ThemeMode = ThemeMode.AUTO,
-    val accentArgb: Int? = null
+    val accentArgb: Int? = null,
+    val gridCellDp: Int = 120,
+    val textScale: Float = 1f,
+    val calmMode: Boolean = false,
+    val loadingText: String = "LeafMeme — tes mèmes arrivent !",
+    val showLoading: Boolean = true
 )
 
 class ThemeStore(context: Context) {
@@ -64,11 +69,20 @@ class ThemeStore(context: Context) {
         paletteId = MemePalettes.byId(prefs.getString("paletteId", "soleil") ?: "soleil").id,
         mode = ThemeMode.entries.firstOrNull { it.name == prefs.getString("mode", "AUTO") }
             ?: ThemeMode.AUTO,
-        accentArgb = if (prefs.contains("accentArgb")) prefs.getInt("accentArgb", 0) else null
+        accentArgb = if (prefs.contains("accentArgb")) prefs.getInt("accentArgb", 0) else null,
+        gridCellDp = prefs.getInt("gridCellDp", 120),
+        textScale = prefs.getFloat("textScale", 1f),
+        calmMode = prefs.getBoolean("calmMode", false),
+        loadingText = prefs.getString("loadingText", "LeafMeme — tes mèmes arrivent !")
+            ?: "LeafMeme — tes mèmes arrivent !",
+        showLoading = prefs.getBoolean("showLoading", true)
     )
     fun save(s: ThemeSettings) {
         val e = prefs.edit().putString("paletteId", s.paletteId).putString("mode", s.mode.name)
         if (s.accentArgb == null) e.remove("accentArgb") else e.putInt("accentArgb", s.accentArgb)
+        e.putInt("gridCellDp", s.gridCellDp).putFloat("textScale", s.textScale)
+            .putBoolean("calmMode", s.calmMode).putString("loadingText", s.loadingText)
+            .putBoolean("showLoading", s.showLoading)
         e.apply()
     }
 }

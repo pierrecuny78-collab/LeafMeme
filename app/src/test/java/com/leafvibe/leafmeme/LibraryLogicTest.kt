@@ -60,6 +60,27 @@ class LibraryLogicTest {
         assertEquals(items, moveInManualOrder(items, "1", -1))
     }
 
+    @Test fun recentDuplicatesAndSubcategories() {
+        val withRecent = items.map {
+            if (it.id == "1") it.copy(lastViewedAt = 500) else it }
+        assertEquals(listOf("1"),
+            filterAndSort(withRecent, "", "recent", SortMode.MANUAL).map { it.id })
+        val dup = listOf(
+            MemeItem(id = "a", name = "A", uri = "content://x", hash = "h1"),
+            MemeItem(id = "b", name = "B", uri = "content://y", hash = "h1"),
+            MemeItem(id = "c", name = "C", uri = "content://z", hash = "h2"))
+        assertEquals(1, duplicateGroups(dup).size)
+        assertEquals(setOf("a", "b"), duplicateGroups(dup).first().map { it.id }.toSet())
+        val cats = listOf(MemeCategory("p", "Parent", 0),
+            MemeCategory("e", "Enfant", 0, parentId = "p"),
+            MemeCategory("x", "Autre", 0))
+        assertEquals(setOf("p", "e"), categoryWithChildren(cats, "p"))
+        val inChild = listOf(MemeItem(id = "k", name = "K", uri = "content://k",
+            categoryId = "e"))
+        assertEquals(listOf("k"), filterAndSort(inChild, "", "p", SortMode.MANUAL,
+            categoryWithChildren(cats, "p")).map { it.id })
+    }
+
     @Test fun displayNameAndMime() {
         assertEquals("mon meme", cleanDisplayName("dossier/mon meme.jpg"))
         assertTrue(cleanDisplayName(null).isNotBlank())

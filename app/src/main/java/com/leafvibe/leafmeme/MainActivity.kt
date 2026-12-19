@@ -18,8 +18,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +47,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,7 +119,11 @@ private class LibraryStore(private val ctx: Context) {
                         topText = o.optString("topText"),
                         bottomText = o.optString("bottomText"),
                         ideaOnly = o.optBoolean("ideaOnly"),
-                        hash = o.optString("hash")
+                        hash = o.optString("hash"),
+                        note = o.optString("note"),
+                        lastViewedAt = o.optLong("lastViewedAt"),
+                        viewCount = o.optInt("viewCount"),
+                        shareCount = o.optInt("shareCount")
                     )
                 }
             } catch (_: Exception) { emptyList() }
@@ -162,7 +171,8 @@ private class LibraryStore(private val ctx: Context) {
             val a = JSONArray(raw)
             (0 until a.length()).mapNotNull { i ->
                 val o = a.optJSONObject(i) ?: return@mapNotNull null
-                MemeCategory(o.optString("id"), o.optString("name"), o.optInt("colorArgb"))
+                MemeCategory(o.optString("id"), o.optString("name"), o.optInt("colorArgb"),
+                    o.optString("parentId").ifBlank { null })
             }.filter { it.id.isNotBlank() && it.name.isNotBlank() }
                 .ifEmpty { defaultCategories() }
         } catch (_: Exception) { defaultCategories() }
@@ -178,7 +188,9 @@ private class LibraryStore(private val ctx: Context) {
                 .put("manualOrder", item.manualOrder).put("trashed", item.trashed)
                 .put("tags", item.tags).put("localPath", item.localPath ?: "")
                 .put("topText", item.topText).put("bottomText", item.bottomText)
-                .put("ideaOnly", item.ideaOnly).put("hash", item.hash))
+                .put("ideaOnly", item.ideaOnly).put("hash", item.hash)
+                .put("note", item.note).put("lastViewedAt", item.lastViewedAt)
+                .put("viewCount", item.viewCount).put("shareCount", item.shareCount))
         }
         prefs.edit().putString("library_v2", a.toString()).apply()
     }
@@ -186,7 +198,8 @@ private class LibraryStore(private val ctx: Context) {
     fun saveCategories(categories: List<MemeCategory>) {
         val a = JSONArray()
         categories.forEach {
-            a.put(JSONObject().put("id", it.id).put("name", it.name).put("colorArgb", it.colorArgb))
+            a.put(JSONObject().put("id", it.id).put("name", it.name)
+                .put("colorArgb", it.colorArgb).put("parentId", it.parentId ?: ""))
         }
         prefs.edit().putString("categories_v2", a.toString()).apply()
     }
@@ -282,13 +295,19 @@ private fun MemeImage(item: MemeItem, modifier: Modifier, maxPx: Int = 360,
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { LibraryStore(ctx) }
     val themeStore = remember { ThemeStore(ctx) }
-    val initial = remember { store.loadAll() }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    val initial = remember {
+        try { store.loadAll() } catch (e: Exception) {
+            loadError = e.message ?: e.javaClass.simpleName
+            emptyList<MemeItem>() to emptyList<MemeCategory>()
+        }
+    }
     val itemsState = remember { mutableStateOf(initial.first) }
     val categoriesState = remember { mutableStateOf(initial.second) }
     val themeState = remember { mutableStateOf(themeStore.load()) }
@@ -302,14 +321,54 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
     var editingCategory by remember { mutableStateOf<MemeCategory?>(null) }
     var newCategory by remember { mutableStateOf(false) }
     var creatingOn by remember { mutableStateOf<MemeItem?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastTrashedIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var viewerList by remember { mutableStateOf<List<MemeItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(themeStore.load().showLoading) }
     val scopeIo = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        if (loading) { kotlinx.coroutines.delay(900); loading = false }
+    }
 
-    fun persistItems(list: List<MemeItem>) { itemsState.value = list; store.saveItems(list) }
-    fun persistCategories(list: List<MemeCategory>) {
-        categoriesState.value = list; store.saveCategories(list)
+    fun persistItems(list: List<MemeItem>) {
+        itemsState.value = list; store.saveItems(list)
+        // Sauvegarde automatique locale de l'organisation (jamais les originaux).
+        scopeIo.launch(Dispatchers.IO) {
+            try {
+                val catName = categoriesState.value.associate { it.id to it.name }
+                val arr = JSONArray()
+                list.filter { !it.trashed }.forEach { item ->
+                    arr.put(JSONObject().put("name", item.name).put("uri", item.uri)
+                        .put("categoryName", catName[item.categoryId] ?: "")
+                        .put("favorite", item.favorite).put("tags", item.tags)
+                        .put("note", item.note).put("topText", item.topText)
+                        .put("bottomText", item.bottomText).put("ideaOnly", item.ideaOnly))
+                }
+                File(ctx.filesDir, "sauvegarde-auto.json").writeText(
+                    JSONObject().put("app", "LeafMeme").put("items", arr).toString())
+            } catch (_: Exception) {}
+        }
     }
     fun updateItem(updated: MemeItem) =
         persistItems(itemsState.value.map { if (it.id == updated.id) updated else it })
+    fun shareAndCount(item: MemeItem) {
+        shareItem(ctx, item)
+        updateItem(item.copy(shareCount = item.shareCount + 1))
+    }
+    fun openViewer(item: MemeItem, list: List<MemeItem>) {
+        val viewed = item.copy(lastViewedAt = System.currentTimeMillis(),
+            viewCount = item.viewCount + 1)
+        updateItem(viewed); viewerList = list; viewer = viewed
+    }
+    fun trashWithUndo(ids: List<String>) {
+        persistItems(itemsState.value.map {
+            if (it.id in ids) it.copy(trashed = true) else it })
+        lastTrashedIds = ids
+        status = "${ids.size} élément(s) à la corbeille."
+    }
+    fun persistCategories(list: List<MemeCategory>) {
+        categoriesState.value = list; store.saveCategories(list)
+    }
 
     fun addImported(uri: Uri, copyInside: Boolean) {
         try {
@@ -408,6 +467,17 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                     mergedCats.add(cat); idByName[name.lowercase()] = cat.id
                 }
             }
+            // Sous-catégories : deuxième passage, quand tous les noms existent.
+            for (i in 0 until cats.length()) {
+                val o = cats.optJSONObject(i) ?: continue
+                val parentName = o.optString("parentName")
+                if (parentName.isBlank()) continue
+                val childId = idByName[o.optString("name").lowercase()] ?: continue
+                val parentId = idByName[parentName.lowercase()] ?: continue
+                val idx = mergedCats.indexOfFirst { it.id == childId }
+                if (idx >= 0 && childId != parentId)
+                    mergedCats[idx] = mergedCats[idx].copy(parentId = parentId)
+            }
             persistCategories(mergedCats)
             val arr = root.optJSONArray("items") ?: JSONArray()
             var added = 0
@@ -430,10 +500,23 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                     addedAt = o.optLong("addedAt", System.currentTimeMillis()),
                     manualOrder = merged.size, tags = o.optString("tags"),
                     topText = o.optString("topText"), bottomText = o.optString("bottomText"),
-                    ideaOnly = idea))
+                    ideaOnly = idea, note = o.optString("note")))
                 added++
             }
             persistItems(merged)
+            root.optJSONObject("theme")?.let { th ->
+                val restored = themeState.value.copy(
+                    paletteId = MemePalettes.byId(th.optString("paletteId")).id,
+                    mode = ThemeMode.entries.firstOrNull { it.name == th.optString("mode") }
+                        ?: ThemeMode.AUTO,
+                    accentArgb = if (th.isNull("accentArgb")) null else th.optInt("accentArgb"),
+                    gridCellDp = th.optInt("gridCellDp", 120),
+                    textScale = th.optDouble("textScale", 1.0).toFloat(),
+                    calmMode = th.optBoolean("calmMode"),
+                    loadingText = th.optString("loadingText")
+                        .ifBlank { themeState.value.loadingText })
+                themeState.value = restored; themeStore.save(restored)
+            }
             status = "Organisation importée : $added élément(s) ajouté(s), aucun doublon."
         } catch (_: Exception) { status = "Import impossible : fichier illisible." }
     }
@@ -443,7 +526,9 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
         val root = JSONObject().put("app", "LeafMeme").put("version", 2)
         val cats = JSONArray()
         categoriesState.value.forEach {
-            cats.put(JSONObject().put("name", it.name).put("colorArgb", it.colorArgb))
+            cats.put(JSONObject().put("name", it.name).put("colorArgb", it.colorArgb)
+                .put("parentName",
+                    categoriesState.value.firstOrNull { p -> p.id == it.parentId }?.name ?: ""))
         }
         val arr = JSONArray()
         itemsState.value.filter { !it.trashed }.forEach { item ->
@@ -451,14 +536,20 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                 .put("mime", item.mime).put("categoryName", catName[item.categoryId] ?: "")
                 .put("favorite", item.favorite).put("addedAt", item.addedAt)
                 .put("tags", item.tags).put("topText", item.topText)
-                .put("bottomText", item.bottomText).put("ideaOnly", item.ideaOnly))
+                .put("bottomText", item.bottomText).put("ideaOnly", item.ideaOnly)
+                .put("note", item.note).put("favorite", item.favorite))
         }
+        val th = themeState.value
+        root.put("theme", JSONObject().put("paletteId", th.paletteId)
+            .put("mode", th.mode.name).put("accentArgb", th.accentArgb ?: JSONObject.NULL)
+            .put("gridCellDp", th.gridCellDp).put("textScale", th.textScale.toDouble())
+            .put("calmMode", th.calmMode).put("loadingText", th.loadingText))
         pendingExport = root.put("categories", cats).put("items", arr).toString(2)
         exporter.launch("leafmeme-organisation.json")
     }
 
     fun createCaptioned(source: MemeItem, top: String, bottom: String,
-                        textSizeRatio: Float, textColor: Color) {
+                        textSizeRatio: Float, textColor: Color, strokeRatio: Float = 0.125f) {
         scopeIo.launch {
             val created = withContext(Dispatchers.IO) {
                 try {
@@ -472,7 +563,7 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                         textAlign = Paint.Align.CENTER
                     }
                     val stroke = Paint(fill).apply {
-                        style = Paint.Style.STROKE; strokeWidth = size / 8f
+                        style = Paint.Style.STROKE; strokeWidth = size * strokeRatio
                         color = if (textColor == Color.Black) Color.White.toArgb()
                                 else Color.Black.toArgb()
                     }
@@ -512,7 +603,34 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
     }
 
     MaterialTheme(colorScheme = memeColorScheme(themeState.value)) {
-        Scaffold(
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(
+          density.density, density.fontScale * themeState.value.textScale)) {
+        if (loadError != null) {
+            Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("LeafMeme n'a pas pu relire ta bibliothèque",
+                        style = MaterialTheme.typography.titleLarge)
+                    Text("Tes anciennes idées et tes fichiers d'origine n'ont pas été " +
+                        "touchés. Détail : $loadError")
+                    Button(onClick = { loadError = null }, Modifier.fillMaxWidth()) {
+                        Text("Continuer quand même")
+                    }
+                }
+            }
+        } else if (loading) {
+            Box(Modifier.fillMaxSize()
+                .background(MaterialTheme.colorScheme.background), Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("☀", style = MaterialTheme.typography.displayMedium)
+                    Text(themeState.value.loadingText,
+                        style = MaterialTheme.typography.titleLarge)
+                    if (!themeState.value.calmMode) CircularProgressIndicator()
+                    TextButton(onClick = { loading = false }) { Text("Entrer") }
+                }
+            }
+        } else Scaffold(
             topBar = { CenterAlignedTopAppBar(
                 title = { Text("LeafMeme", fontWeight = FontWeight.Bold) }) },
             bottomBar = {
@@ -531,7 +649,10 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
             Column(Modifier.fillMaxSize().padding(pad)) {
                 when (tab) {
                     0 -> {
-                        val visible = filterAndSort(itemsState.value, query, scope, sort)
+                        val visible = filterAndSort(itemsState.value, query, scope, sort,
+                            categoryIds = scope?.takeIf {
+                                it !in listOf("fav", "trash", "ideas", "recent") }
+                                ?.let { categoryWithChildren(categoriesState.value, it) })
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
@@ -541,6 +662,8 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                                 item { FilterChip(scope == null, { scope = null }, { Text("Tous") }) }
                                 item { FilterChip(scope == "fav", { scope = "fav" },
                                     { Text("★ Favoris") }) }
+                                item { FilterChip(scope == "recent", { scope = "recent" },
+                                    { Text("Récents") }) }
                                 items(categoriesState.value, key = { it.id }) { cat ->
                                     FilterChip(scope == cat.id, { scope = cat.id }, {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -572,7 +695,82 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                                     }
                                 }
                             }
-                            Text(status, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(status, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f))
+                                if (lastTrashedIds.isNotEmpty()) {
+                                    TextButton(onClick = {
+                                        persistItems(itemsState.value.map {
+                                            if (it.id in lastTrashedIds)
+                                                it.copy(trashed = false) else it })
+                                        lastTrashedIds = emptyList()
+                                        status = "Restauré."
+                                    }) { Text("Annuler") }
+                                }
+                                TextButton(onClick = {
+                                    val pool = itemsState.value.filter {
+                                        !it.trashed && !it.ideaOnly }
+                                    if (pool.isEmpty()) status = "Aucune image à tirer au hasard."
+                                    else openViewer(pool.random(), pool)
+                                }) { Text("🎲 Aléatoire") }
+                            }
+                            if (selectedIds.isNotEmpty()) {
+                                val selected = itemsState.value.filter { it.id in selectedIds }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${selected.size} sélectionné(s) — appui long pour cocher/décocher",
+                                        style = MaterialTheme.typography.titleSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Button(onClick = {
+                                            persistItems(itemsState.value.map {
+                                                if (it.id in selectedIds)
+                                                    it.copy(favorite = true) else it })
+                                            selectedIds = emptySet()
+                                        }) { Text("★ Favoris") }
+                                        OutlinedButton(onClick = {
+                                            if (selected.isNotEmpty()) {
+                                                val uris = ArrayList(selected.filter { !it.ideaOnly }
+                                                    .map { shareUriOf(ctx, it) })
+                                                try {
+                                                    ctx.startActivity(Intent.createChooser(
+                                                        Intent(Intent.ACTION_SEND_MULTIPLE)
+                                                            .setType("image/*")
+                                                            .putParcelableArrayListExtra(
+                                                                Intent.EXTRA_STREAM, uris)
+                                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                                        "Partager la sélection"))
+                                                } catch (_: Exception) {}
+                                            }
+                                        }) { Text("Partager") }
+                                        OutlinedButton(onClick = {
+                                            trashWithUndo(selectedIds.toList())
+                                            selectedIds = emptySet()
+                                        }) { Text("Corbeille") }
+                                        TextButton(onClick = { selectedIds = emptySet() }) {
+                                            Text("Tout décocher")
+                                        }
+                                    }
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item {
+                                            FilterChip(false, {
+                                                persistItems(itemsState.value.map {
+                                                    if (it.id in selectedIds)
+                                                        it.copy(categoryId = null) else it })
+                                                selectedIds = emptySet()
+                                            }, { Text("→ Sans catégorie") })
+                                        }
+                                        items(categoriesState.value, key = { it.id }) { cat ->
+                                            FilterChip(false, {
+                                                persistItems(itemsState.value.map {
+                                                    if (it.id in selectedIds)
+                                                        it.copy(categoryId = cat.id) else it })
+                                                selectedIds = emptySet()
+                                                status = "Rangés dans « ${cat.name} »."
+                                            }, { Text("→ ${cat.name}") })
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (visible.isEmpty()) {
                             Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
@@ -582,7 +780,7 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                             }
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(120.dp),
+                                columns = GridCells.Adaptive(themeState.value.gridCellDp.dp),
                                 contentPadding = PaddingValues(12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -591,9 +789,18 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                                 items(visible, key = { it.id }) { item ->
                                     val cat = categoriesState.value
                                         .firstOrNull { it.id == item.categoryId }
-                                    Card(Modifier.clickable {
-                                        if (item.ideaOnly) optionsFor = item else viewer = item
-                                    }) {
+                                    Card(Modifier.combinedClickable(
+                                        onClick = {
+                                            if (selectedIds.isNotEmpty()) {
+                                                selectedIds = if (item.id in selectedIds)
+                                                    selectedIds - item.id else selectedIds + item.id
+                                            } else if (item.ideaOnly) optionsFor = item
+                                            else openViewer(item, visible.filter { !it.ideaOnly })
+                                        },
+                                        onLongClick = {
+                                            selectedIds = if (item.id in selectedIds)
+                                                selectedIds - item.id else selectedIds + item.id
+                                        })) {
                                         if (item.ideaOnly) {
                                             Box(Modifier.fillMaxWidth().aspectRatio(1f)
                                                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -613,7 +820,8 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                                             MemeImage(item, Modifier.fillMaxWidth().aspectRatio(1f))
                                         }
                                         Column(Modifier.padding(8.dp)) {
-                                            Text(item.name, maxLines = 1,
+                                            Text((if (item.id in selectedIds) "☑ " else "") + item.name,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.titleSmall)
                                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -629,7 +837,7 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                                                 TextButton(onClick = {
                                                     updateItem(item.copy(favorite = !item.favorite))
                                                 }) { Text(if (item.favorite) "★" else "☆") }
-                                                TextButton(onClick = { shareItem(ctx, item) }) {
+                                                TextButton(onClick = { shareAndCount(item) }) {
                                                     Text("Partager")
                                                 }
                                                 TextButton(onClick = { optionsFor = item }) {
@@ -657,7 +865,7 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                             status = "Idée « $name » enregistrée."
                         },
                         onOptions = { optionsFor = it },
-                        onShare = { shareItem(ctx, it) },
+                        onShare = { shareAndCount(it) },
                         onFavorite = { updateItem(it.copy(favorite = !it.favorite)) }
                     )
                     2 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -670,7 +878,8 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                         }
                         categoriesState.value.forEach { cat ->
                             val count = itemsState.value.count {
-                                it.categoryId == cat.id && !it.trashed }
+                                it.categoryId in categoryWithChildren(categoriesState.value, cat.id) &&
+                                    !it.trashed }
                             ElevatedCard(Modifier.fillMaxWidth()) {
                                 Row(Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
@@ -678,8 +887,12 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                                         .background(Color(cat.colorArgb)))
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(cat.name, style = MaterialTheme.typography.titleMedium)
-                                        Text("$count élément(s)",
+                                        Text((if (cat.parentId != null) "↳ " else "") + cat.name,
+                                            style = MaterialTheme.typography.titleMedium)
+                                        val parent = categoriesState.value
+                                            .firstOrNull { it.id == cat.parentId }
+                                        Text("$count élément(s)" +
+                                            (parent?.let { " • sous-catégorie de ${it.name}" } ?: ""),
                                             style = MaterialTheme.typography.bodySmall)
                                     }
                                     TextButton(onClick = { scope = cat.id; tab = 0 }) {
@@ -695,6 +908,15 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                     else -> SettingsTab(
                         theme = themeState.value,
                         onTheme = { themeState.value = it; themeStore.save(it) },
+                        items = itemsState.value,
+                        categories = categoriesState.value,
+                        onTrashDuplicates = { ids ->
+                            trashWithUndo(ids); tab = 0
+                        },
+                        onOpenRecent = { item ->
+                            openViewer(item, itemsState.value.filter {
+                                !it.trashed && !it.ideaOnly }); tab = 0
+                        },
                         onExportOrg = { exportOrganisation() },
                         onImportOrg = {
                             importer.launch(arrayOf("application/json", "text/plain"))
@@ -707,6 +929,14 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
         viewer?.let { item ->
             ViewerDialog(item, categoriesState.value.firstOrNull { it.id == item.categoryId },
                 onClose = { viewer = null },
+                onShare = { shareAndCount(item) },
+                onNavigate = { dir ->
+                    val list = viewerList.ifEmpty { listOf(item) }
+                    val idx = list.indexOfFirst { it.id == item.id }
+                    val next = list.getOrNull(idx + dir)
+                    if (next != null) openViewer(
+                        itemsState.value.firstOrNull { it.id == next.id } ?: next, list)
+                },
                 onFavorite = {
                     val u = item.copy(favorite = !item.favorite); updateItem(u); viewer = u
                 },
@@ -714,9 +944,9 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                 onOptions = { optionsFor = item })
         }
         creatingOn?.let { item ->
-            CaptionDialog(item, onClose = { creatingOn = null }) { top, bottom, ratio, color ->
+            CaptionDialog(item, onClose = { creatingOn = null }) { top, bottom, ratio, color, stroke ->
                 creatingOn = null
-                createCaptioned(item, top, bottom, ratio, color)
+                createCaptioned(item, top, bottom, ratio, color, stroke)
             }
         }
         optionsFor?.let { item ->
@@ -724,7 +954,10 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                 item = item, categories = categoriesState.value,
                 onClose = { optionsFor = null },
                 onUpdate = {
-                    updateItem(it); optionsFor = null
+                    if (it.trashed && !item.trashed) {
+                        trashWithUndo(listOf(it.id))
+                    } else updateItem(it)
+                    optionsFor = null
                     if (viewer?.id == it.id) viewer = it
                 },
                 onMove = { dir ->
@@ -745,25 +978,28 @@ private fun LeafMemeApp(incomingIntent: Intent?, onIncomingConsumed: () -> Unit)
                 }
             )
         }
-        if (newCategory) CategoryDialog(null, onClose = { newCategory = false }) { name, color ->
+        if (newCategory) CategoryDialog(null, categoriesState.value,
+            onClose = { newCategory = false }) { name, color, parentId ->
             persistCategories(categoriesState.value +
-                MemeCategory(UUID.randomUUID().toString(), name, color.toArgb()))
+                MemeCategory(UUID.randomUUID().toString(), name, color.toArgb(), parentId))
             newCategory = false
         }
         editingCategory?.let { cat ->
-            CategoryDialog(cat, onClose = { editingCategory = null },
+            CategoryDialog(cat, categoriesState.value, onClose = { editingCategory = null },
                 onDelete = {
                     persistItems(itemsState.value.map {
                         if (it.categoryId == cat.id) it.copy(categoryId = null) else it })
                     persistCategories(categoriesState.value.filterNot { it.id == cat.id })
                     if (scope == cat.id) scope = null
                     editingCategory = null
-                }) { name, color ->
+                }) { name, color, parentId ->
                 persistCategories(categoriesState.value.map {
-                    if (it.id == cat.id) it.copy(name = name, colorArgb = color.toArgb()) else it })
+                    if (it.id == cat.id) it.copy(name = name, colorArgb = color.toArgb(),
+                        parentId = parentId) else it })
                 editingCategory = null
             }
         }
+      }
     }
 }
 
@@ -856,8 +1092,8 @@ private fun IdeasTab(items: List<MemeItem>, categories: List<MemeCategory>,
 
 @Composable
 private fun ViewerDialog(item: MemeItem, category: MemeCategory?, onClose: () -> Unit,
+                         onShare: () -> Unit, onNavigate: (Int) -> Unit,
                          onFavorite: () -> Unit, onCreate: () -> Unit, onOptions: () -> Unit) {
-    val ctx = LocalContext.current
     var scale by remember(item.id) { mutableFloatStateOf(1f) }
     var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
@@ -882,16 +1118,38 @@ private fun ViewerDialog(item: MemeItem, category: MemeCategory?, onClose: () ->
                     }
                     .pointerInput(item.id) {
                         detectTapGestures(onDoubleTap = { scale = 1f; offset = Offset.Zero })
+                    }
+                    .pointerInput(item.id) {
+                        var dragged = 0f
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                if (scale <= 1f) {
+                                    if (dragged < -120f) onNavigate(1)
+                                    else if (dragged > 120f) onNavigate(-1)
+                                }
+                                dragged = 0f
+                            }) { _, amount -> dragged += amount }
                     }, Alignment.Center) {
                     MemeImage(item, Modifier.fillMaxSize().graphicsLayer(
                         scaleX = scale, scaleY = scale,
                         translationX = offset.x, translationY = offset.y),
                         maxPx = 1400, contentScale = ContentScale.Fit)
                 }
-                Text("Pince pour zoomer, double-touche pour revenir.",
-                    color = Color.LightGray)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { onNavigate(-1) }) {
+                        Text("↑ Précédent", color = Color.White)
+                    }
+                    Text("Pince : zoom • double-touche : revenir • glisse vertical : défiler",
+                        color = Color.LightGray, modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { onNavigate(1) }) {
+                        Text("↓ Suivant", color = Color.White)
+                    }
+                }
+                if (item.note.isNotBlank())
+                    Text("Note : ${item.note}", color = Color.LightGray)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { shareItem(ctx, item) }, Modifier.weight(1f)) {
+                    Button(onClick = onShare, Modifier.weight(1f)) {
                         Text("Partager")
                     }
                     OutlinedButton(onClick = onFavorite, Modifier.weight(1f)) {
@@ -910,11 +1168,17 @@ private fun ViewerDialog(item: MemeItem, category: MemeCategory?, onClose: () ->
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CaptionDialog(item: MemeItem, onClose: () -> Unit,
-                          onCreate: (String, String, Float, Color) -> Unit) {
-    var top by remember(item.id) { mutableStateOf(item.topText) }
-    var bottom by remember(item.id) { mutableStateOf(item.bottomText) }
-    var sizeRatio by remember { mutableFloatStateOf(0.09f) }
+                          onCreate: (String, String, Float, Color, Float) -> Unit) {
+    val ctx = LocalContext.current
+    val draftPrefs = remember { ctx.getSharedPreferences("leafmeme_draft", Context.MODE_PRIVATE) }
+    var top by remember(item.id) { mutableStateOf(
+        item.topText.ifBlank { draftPrefs.getString("top", "") ?: "" }) }
+    var bottom by remember(item.id) { mutableStateOf(
+        item.bottomText.ifBlank { draftPrefs.getString("bottom", "") ?: "" }) }
+    var sizeRatio by remember { mutableFloatStateOf(draftPrefs.getFloat("size", 0.09f)) }
+    var strokeRatio by remember { mutableFloatStateOf(draftPrefs.getFloat("stroke", 0.125f)) }
     var color by remember { mutableStateOf(Color.White) }
+    var draftSaved by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onClose,
         title = { Text("Texte sur l'image") },
         text = {
@@ -926,8 +1190,18 @@ private fun CaptionDialog(item: MemeItem, onClose: () -> Unit,
                     label = { Text("Texte du haut") })
                 OutlinedTextField(bottom, { bottom = it }, Modifier.fillMaxWidth(),
                     label = { Text("Texte du bas") })
+                Text("Modèles de texte")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Quand" to "et que…", "Moi :" to "Aussi moi :",
+                        "Personne :" to "Moi à 3 h du matin :",
+                        "Avant" to "Après", "Attends…" to "Quoi ?!").forEach { (a, b) ->
+                        FilterChip(false, { top = a; bottom = b }, { Text("$a / $b") })
+                    }
+                }
                 Text("Taille du texte")
                 Slider(sizeRatio, { sizeRatio = it }, valueRange = 0.05f..0.16f)
+                Text("Épaisseur du contour")
+                Slider(strokeRatio, { strokeRatio = it }, valueRange = 0f..0.3f)
                 Text("Couleur du texte")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(Color.White, Color(0xFFFFD166), Color.Black,
@@ -941,12 +1215,19 @@ private fun CaptionDialog(item: MemeItem, onClose: () -> Unit,
                         }
                     }
                 }
+                OutlinedButton(onClick = {
+                    draftPrefs.edit().putString("top", top).putString("bottom", bottom)
+                        .putFloat("size", sizeRatio).putFloat("stroke", strokeRatio).apply()
+                    draftSaved = true
+                }, Modifier.fillMaxWidth()) {
+                    Text(if (draftSaved) "Brouillon enregistré ✓" else "Enregistrer comme brouillon")
+                }
                 Text("Le nouveau mème est ajouté à ta bibliothèque ; " +
                     "l'image d'origine n'est pas modifiée.")
             }
         },
         confirmButton = {
-            Button(onClick = { onCreate(top, bottom, sizeRatio, color) },
+            Button(onClick = { onCreate(top, bottom, sizeRatio, color, strokeRatio) },
                 enabled = top.isNotBlank() || bottom.isNotBlank()) {
                 Text("Créer le mème")
             }
@@ -962,6 +1243,7 @@ private fun ItemOptionsDialog(item: MemeItem, categories: List<MemeCategory>, on
     val ctx = LocalContext.current
     var name by remember(item.id) { mutableStateOf(item.name) }
     var tags by remember(item.id) { mutableStateOf(item.tags) }
+    var note by remember(item.id) { mutableStateOf(item.note) }
     var top by remember(item.id) { mutableStateOf(item.topText) }
     var bottom by remember(item.id) { mutableStateOf(item.bottomText) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -974,6 +1256,8 @@ private fun ItemOptionsDialog(item: MemeItem, categories: List<MemeCategory>, on
                 OutlinedTextField(name, { name = it }, label = { Text("Nom") }, singleLine = true)
                 OutlinedTextField(tags, { tags = it },
                     label = { Text("Étiquettes (pour la recherche)") }, singleLine = true)
+                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Note personnelle sur ce mème") })
                 if (item.ideaOnly) {
                     OutlinedTextField(top, { top = it }, label = { Text("Texte du haut") })
                     OutlinedTextField(bottom, { bottom = it }, label = { Text("Texte du bas") })
@@ -982,12 +1266,12 @@ private fun ItemOptionsDialog(item: MemeItem, categories: List<MemeCategory>, on
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(item.categoryId == null,
                         { onUpdate(item.copy(name = name.ifBlank { item.name }, tags = tags,
-                            topText = top, bottomText = bottom, categoryId = null)) },
+                            topText = top, bottomText = bottom, note = note, categoryId = null)) },
                         { Text("Sans catégorie") })
                     categories.forEach { cat ->
                         FilterChip(item.categoryId == cat.id,
                             { onUpdate(item.copy(name = name.ifBlank { item.name }, tags = tags,
-                                topText = top, bottomText = bottom, categoryId = cat.id)) },
+                                topText = top, bottomText = bottom, note = note, categoryId = cat.id)) },
                             { Text(cat.name) })
                     }
                 }
@@ -1049,7 +1333,7 @@ private fun ItemOptionsDialog(item: MemeItem, categories: List<MemeCategory>, on
         confirmButton = {
             Button(onClick = {
                 onUpdate(item.copy(name = name.ifBlank { item.name }, tags = tags,
-                    topText = top, bottomText = bottom))
+                    topText = top, bottomText = bottom, note = note))
             }) { Text("Enregistrer") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Annuler") } })
@@ -1057,10 +1341,12 @@ private fun ItemOptionsDialog(item: MemeItem, categories: List<MemeCategory>, on
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun CategoryDialog(existing: MemeCategory?, onClose: () -> Unit,
+private fun CategoryDialog(existing: MemeCategory?, all: List<MemeCategory>,
+                           onClose: () -> Unit,
                            onDelete: (() -> Unit)? = null,
-                           onSave: (String, Color) -> Unit) {
+                           onSave: (String, Color, String?) -> Unit) {
     var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var parentId by remember(existing?.id) { mutableStateOf(existing?.parentId) }
     var color by remember(existing?.id) {
         mutableStateOf(existing?.let { Color(it.colorArgb) } ?: MemePalettes.swatches.first())
     }
@@ -1081,6 +1367,14 @@ private fun CategoryDialog(existing: MemeCategory?, onClose: () -> Unit,
                         }
                     }
                 }
+                Text("Dossier parent (sous-catégorie, facultatif)")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(parentId == null, { parentId = null },
+                        { Text("Aucun (catégorie principale)") })
+                    all.filter { it.parentId == null && it.id != existing?.id }.forEach { p ->
+                        FilterChip(parentId == p.id, { parentId = p.id }, { Text(p.name) })
+                    }
+                }
                 if (existing != null && onDelete != null) {
                     TextButton(onClick = onDelete) {
                         Text("Supprimer la catégorie (les mèmes restent, sans catégorie)",
@@ -1090,7 +1384,7 @@ private fun CategoryDialog(existing: MemeCategory?, onClose: () -> Unit,
             }
         },
         confirmButton = {
-            Button(onClick = { if (name.isNotBlank()) onSave(name.trim(), color) },
+            Button(onClick = { if (name.isNotBlank()) onSave(name.trim(), color, parentId) },
                 enabled = name.isNotBlank()) { Text("Enregistrer") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Annuler") } })
@@ -1099,10 +1393,15 @@ private fun CategoryDialog(existing: MemeCategory?, onClose: () -> Unit,
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsTab(theme: ThemeSettings, onTheme: (ThemeSettings) -> Unit,
+                        items: List<MemeItem>, categories: List<MemeCategory>,
+                        onTrashDuplicates: (List<String>) -> Unit,
+                        onOpenRecent: (MemeItem) -> Unit,
                         onExportOrg: () -> Unit, onImportOrg: () -> Unit) {
     val ctx = LocalContext.current
     var hex by remember { mutableStateOf("") }
     var crash by remember { mutableStateOf<String?>(null) }
+    var loadingText by remember(theme.loadingText) { mutableStateOf(theme.loadingText) }
+    var dupReport by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Réglages", style = MaterialTheme.typography.headlineSmall)
@@ -1151,9 +1450,77 @@ private fun SettingsTab(theme: ThemeSettings, onTheme: (ThemeSettings) -> Unit,
             Text("Revenir à l'accent de la palette")
         }
         HorizontalDivider()
+        Text("Affichage", style = MaterialTheme.typography.titleMedium)
+        Text("Densité de la grille")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(96 to "Dense", 120 to "Normale", 150 to "Grande").forEach { (dp, label) ->
+                FilterChip(theme.gridCellDp == dp,
+                    { onTheme(theme.copy(gridCellDp = dp)) }, { Text(label) })
+            }
+        }
+        Text("Taille du texte")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0.9f to "Petit", 1f to "Normal", 1.15f to "Grand").forEach { (s, label) ->
+                FilterChip(theme.textScale == s,
+                    { onTheme(theme.copy(textScale = s)) }, { Text(label) })
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Mode calme (sans animation de chargement)", Modifier.weight(1f))
+            Switch(theme.calmMode, { onTheme(theme.copy(calmMode = it)) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Écran de chargement à l'ouverture", Modifier.weight(1f))
+            Switch(theme.showLoading, { onTheme(theme.copy(showLoading = it)) })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(loadingText, { loadingText = it }, Modifier.weight(1f),
+                label = { Text("Texte de chargement") }, singleLine = true)
+            Button(onClick = { onTheme(theme.copy(loadingText = loadingText)) }) {
+                Text("Appliquer")
+            }
+        }
+        HorizontalDivider()
+        Text("Statistiques", style = MaterialTheme.typography.titleMedium)
+        val alive = items.filter { !it.trashed }
+        Text("${alive.count { !it.ideaOnly }} image(s) • ${alive.count { it.ideaOnly }} idée(s) • " +
+            "${alive.count { it.favorite }} favori(s) • ${categories.size} catégorie(s) • " +
+            "${items.count { it.trashed }} à la corbeille\n" +
+            "${alive.sumOf { it.viewCount }} ouverture(s) • ${alive.sumOf { it.shareCount }} partage(s)")
+        Text("Historique récent", style = MaterialTheme.typography.titleMedium)
+        val recents = alive.filter { !it.ideaOnly && it.lastViewedAt > 0 }
+            .sortedByDescending { it.lastViewedAt }.take(8)
+        if (recents.isEmpty()) Text("Aucune image ouverte pour l'instant.")
+        recents.forEach { item ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(item.name, Modifier.weight(1f), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = { onOpenRecent(item) }) { Text("Ouvrir") }
+            }
+        }
+        HorizontalDivider()
+        Text("Doublons", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = {
+            val groups = duplicateGroups(items)
+            dupReport = if (groups.isEmpty()) "Aucun doublon trouvé."
+                else groups.joinToString("\n") { g ->
+                    "• " + g.joinToString(", ") { it.name } }
+        }, Modifier.fillMaxWidth()) { Text("Chercher les doublons") }
+        dupReport?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (duplicateGroups(items).isNotEmpty()) {
+            Button(onClick = {
+                onTrashDuplicates(duplicateGroups(items).flatMap { it.drop(1) }.map { it.id })
+            }, Modifier.fillMaxWidth()) {
+                Text("Mettre les copies en trop à la corbeille (garder la première)")
+            }
+        }
+        HorizontalDivider()
         Text("Sauvegarde de l'organisation", style = MaterialTheme.typography.titleMedium)
-        Text("Exporte catégories, noms, favoris, étiquettes et idées texte en JSON. " +
-            "Les fichiers images d'origine ne sont jamais modifiés.")
+        Text("Exporte catégories, sous-catégories, noms, favoris, étiquettes, notes, " +
+            "idées texte et réglages en JSON. Une sauvegarde automatique locale est " +
+            "aussi écrite à chaque changement. Les fichiers images d'origine ne sont " +
+            "jamais modifiés.")
         Button(onClick = onExportOrg, Modifier.fillMaxWidth()) {
             Text("Exporter l'organisation (JSON)")
         }
