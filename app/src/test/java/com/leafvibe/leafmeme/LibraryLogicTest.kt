@@ -81,6 +81,65 @@ class LibraryLogicTest {
             categoryWithChildren(cats, "p")).map { it.id })
     }
 
+    @Test fun advancedSearchAndScopes() {
+        val rich = listOf(
+            MemeItem(id = "a", name = "Chat Pinterest", categoryId = "humour",
+                favorite = true, board = "Chats", description = "Étonné",
+                sourceUrl = "https://www.pinterest.fr/pin/1/",
+                sourceKind = "pinterest-link"),
+            MemeItem(id = "b", name = "Chien local", uri = "content://b",
+                categoryId = "animaux", tags = "fête"),
+            MemeItem(id = "c", name = "Idée", ideaOnly = true, topText = "chat")
+        )
+        val names = mapOf("humour" to "Humour", "animaux" to "Animaux")
+        fun ids(q: String, scope: String? = null) =
+            filterAndSort(rich, q, scope, SortMode.MANUAL,
+                categoryNameById = names).map { it.id }
+        assertEquals(listOf("a"), ids("source:pinterest"))
+        assertEquals(listOf("a"), ids("type:lien"))
+        assertEquals(listOf("b"), ids("type:image"))
+        assertEquals(listOf("a"), ids("fav: chat"))
+        assertEquals(listOf("a"), ids("tableau:chats"))
+        assertEquals(listOf("b"), ids("cat:animaux"))
+        assertEquals(listOf("b"), ids("tag:fete"))
+        assertEquals(listOf("a"), ids("", "pinterest"))
+        assertEquals(listOf("a"), ids("", "links"))
+        assertEquals(listOf("a"), ids("", "board:Chats"))
+        assertEquals(listOf("a"), ids("etonne"))
+        assertTrue(rich[0].linkOnly && rich[0].fromPinterest)
+    }
+
+    @Test fun editorCropAndFilters() {
+        assertEquals(CropRect(250, 0, 500, 500), centerCrop(1000, 500, "carre"))
+        assertEquals(CropRect(0, 0, 1000, 500), centerCrop(1000, 500, "original"))
+        val portrait = centerCrop(1000, 1000, "portrait")
+        assertEquals(800, portrait.width); assertEquals(1000, portrait.height)
+        val identity = colorMatrixValues(0f, 1f, false)
+        assertEquals(1f, identity[0]); assertEquals(0f, identity[4])
+        val gray = colorMatrixValues(0f, 1f, true)
+        assertEquals(gray[0], gray[5]); assertEquals(gray[1], gray[6])
+        assertTrue(MemeEdit(sticker = "etoile").hasChange)
+        assertTrue(!MemeEdit().hasChange)
+    }
+
+    @Test fun statsAndBoards() {
+        val rich = listOf(
+            MemeItem(id = "a", name = "A", board = "Chats",
+                sourceUrl = "https://pin.it/1", sourceKind = "pinterest-link",
+                favorite = true, viewCount = 3),
+            MemeItem(id = "b", name = "B", uri = "content://b", board = "Chats"),
+            MemeItem(id = "c", name = "C", ideaOnly = true),
+            MemeItem(id = "d", name = "D", uri = "content://d", trashed = true)
+        )
+        val stats = computeStats(rich, categoryCount = 5, pendingLeafGif = 2)
+        assertEquals(1, stats.images); assertEquals(1, stats.links)
+        assertEquals(1, stats.pinterest); assertEquals(1, stats.boards)
+        assertEquals(1, stats.ideas); assertEquals(1, stats.trashed)
+        assertEquals(2, stats.pendingLeafGif)
+        assertEquals(listOf("Chats" to 2), boardCounts(rich))
+        assertEquals("1.5 Mo", formatBytes(1536L * 1024))
+    }
+
     @Test fun displayNameAndMime() {
         assertEquals("mon meme", cleanDisplayName("dossier/mon meme.jpg"))
         assertTrue(cleanDisplayName(null).isNotBlank())

@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Fond d'écran choisi par Pierre depuis un mème. Aucune permission Internet :
+         LeafMeme ne télécharge rien, Pinterest compris. -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER"/>
     <application android:name=".LeafMemeApplication" android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:label="LeafMeme" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher" android:allowBackup="true">
@@ -17,6 +20,12 @@
                 <data android:mimeType="image/bmp"/>
                 <data android:mimeType="image/heic"/>
                 <data android:mimeType="image/heif"/>
+            </intent-filter>
+            <intent-filter>
+                <!-- Lien partagé depuis Pinterest (ou autre) : classé, jamais téléchargé -->
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE"/>

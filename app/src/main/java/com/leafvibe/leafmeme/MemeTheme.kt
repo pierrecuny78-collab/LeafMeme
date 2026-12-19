@@ -59,6 +59,8 @@ data class ThemeSettings(
     val gridCellDp: Int = 120,
     val textScale: Float = 1f,
     val calmMode: Boolean = false,
+    val layoutMode: String = "mosaic", // mosaic | grid | list
+    val showTitles: Boolean = true,
     val loadingText: String = "LeafMeme — tes mèmes arrivent !",
     val showLoading: Boolean = true
 )
@@ -73,6 +75,8 @@ class ThemeStore(context: Context) {
         gridCellDp = prefs.getInt("gridCellDp", 120),
         textScale = prefs.getFloat("textScale", 1f),
         calmMode = prefs.getBoolean("calmMode", false),
+        layoutMode = prefs.getString("layoutMode", "mosaic") ?: "mosaic",
+        showTitles = prefs.getBoolean("showTitles", true),
         loadingText = prefs.getString("loadingText", "LeafMeme — tes mèmes arrivent !")
             ?: "LeafMeme — tes mèmes arrivent !",
         showLoading = prefs.getBoolean("showLoading", true)
@@ -81,7 +85,8 @@ class ThemeStore(context: Context) {
         val e = prefs.edit().putString("paletteId", s.paletteId).putString("mode", s.mode.name)
         if (s.accentArgb == null) e.remove("accentArgb") else e.putInt("accentArgb", s.accentArgb)
         e.putInt("gridCellDp", s.gridCellDp).putFloat("textScale", s.textScale)
-            .putBoolean("calmMode", s.calmMode).putString("loadingText", s.loadingText)
+            .putBoolean("calmMode", s.calmMode).putString("layoutMode", s.layoutMode)
+            .putBoolean("showTitles", s.showTitles).putString("loadingText", s.loadingText)
             .putBoolean("showLoading", s.showLoading)
         e.apply()
     }

@@ -3,6 +3,30 @@
 Bibliothèque Android d'**images de mèmes** de Pierre, triée comme il veut.
 Pas de vidéo ni de GIF animé : c'est le territoire de LeafGIF.
 
+## Version 0.3.0 — Pinterest images + grandes quantités
+
+- Pinterest proprement, sans scraping ni téléchargement : partage d'une épingle
+  vers LeafMeme (image + lien d'origine), collage de liens classés dans
+  « Liens Pinterest » (bouton discret « Ouvrir dans Pinterest »), import JSON
+  LeafPinterestRecovery et fichier d'échange commun
+  `{"format":"leaf-pinterest-exchange","version":1,"items":[...]}`.
+  LeafMeme garde les images ; vidéos/GIF sont mis de côté et signalés pour
+  LeafGIF, exportables dans le même format, jamais perdus en silence.
+  Titre/description/tableau conservés seulement si la source les donne.
+- Flux mosaïque type Pinterest (hauteurs réelles), grille ou liste au choix,
+  tableaux/collections, recherche avancée (`fav: cat: tableau: tag:
+  source:pinterest type:lien`), filtres, aléatoire dans le filtre, diaporama.
+- Création avancée : texte haut/bas, modèles, autocollants formes simples
+  (étoile, cœur, cercle, flèche, bulle, coche), recadrage, luminosité,
+  contraste, noir et blanc ; fond d'écran Android depuis une image.
+- Pensée pour de très grandes quantités : pagination par paquets de 120,
+  miniatures échantillonnées décodées hors UI, cache mémoire borné et cache
+  disque borné (~300 miniatures / 64 Mo), recherche indexée (cache borné),
+  compteur honnête (images, liens, tableaux, catégories, taille des copies).
+  Aucun contenu massif embarqué.
+- Aucune perte : idées texte incluses, originaux intacts, même icône,
+  même signature, installation par-dessus sans désinstaller.
+
 ## Version 0.2.1 — correctif d'ouverture
 
 La 0.2.0 assemblée à la main fermait dès l'ouverture : classes `R` des
